@@ -1,0 +1,373 @@
+<section id="dashMain" class="page active">
+
+  <!-- Hidden compat stubs -->
+  <div id="alertBox" class="alert-bar hidden" style="display:none !important;">
+    <div class="alert-bar-text"></div>
+    <button class="btn-ai-recommend" onclick="openAIRecommendModal()"></button>
+  </div>
+  <div style="display:none;"><span id="estimatedBill"></span></div>
+  <div style="display:none;" id="dashRecoPanel"><div id="dashRecoContent"></div></div>
+
+  <!-- KPI Row -->
+  <div class="kpi-row" style="margin-bottom:10px;grid-template-columns:1fr 1fr;">
+    <div class="kpi-card kpi-card-blue">
+      <div class="kpi-card-top"><div class="kpi-label">Today's Usage</div><div class="kpi-icon">💧</div></div>
+      <div class="kpi-value" id="dailyConsumption">0.000 m³</div>
+      <div class="kpi-sub" id="dailyLiters">0 L today</div>
+    </div>
+    <div class="kpi-card kpi-card-gold">
+      <div class="kpi-card-top"><div class="kpi-label">Total This Month</div><div class="kpi-icon">📆</div></div>
+      <div class="kpi-value" id="totalConsumption">0.000 m³</div>
+      <div class="kpi-sub" id="percentageChange">—</div>
+    </div>
+  </div>
+
+  <!-- Report download buttons removed from main dashboard
+       (now lives only in the sidebar to avoid duplication) -->
+
+  <style>
+    .meter-hero {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 18px;
+      align-items: center;
+      padding: 8px 0;
+    }
+    @media(max-width:960px) {
+      .meter-hero { grid-template-columns: 1fr; justify-items: center; }
+      .meter-capture-col { width:100%; max-width:360px; }
+    }
+
+    .meter-ring-wrap { display:flex; align-items:center; justify-content:center; }
+    .meter-ring-outer {
+      position:relative; width:340px; height:340px; border-radius:50%;
+      background:conic-gradient(from 200deg,rgba(56,189,248,0.18),rgba(56,189,248,0.03) 40%,rgba(74,222,128,0.07) 70%,rgba(56,189,248,0.12));
+      box-shadow:0 6px 32px rgba(0,0,0,0.25);
+      display:flex; align-items:center; justify-content:center;
+    }
+    .meter-ring-outer::before { content:''; position:absolute; inset:4px; border-radius:50%; border:2px solid rgba(56,189,248,0.14); pointer-events:none; }
+    .meter-ring-outer::after  { content:''; position:absolute; inset:12px; border-radius:50%; border:1px solid rgba(56,189,248,0.07); pointer-events:none; }
+    .meter-ring-inner {
+      width:305px; height:305px; border-radius:50%; overflow:hidden; position:relative;
+      border:2px solid rgba(56,189,248,0.22); box-shadow:inset 0 0 22px rgba(0,0,0,0.14); background:var(--bg);
+    }
+    .meter-ring-inner img {
+      /* object-fit:cover — image fills the entire circular frame,
+         scaling and cropping edges as needed so there are no dark
+         letterbox bars.  Center the crop so the dial face is most
+         visible (the camera should be aimed at the dial; minor
+         edge cropping is acceptable). */
+      width:100%; height:100%; object-fit:cover; object-position:center;
+      display:block; transition:opacity .4s;
+    }
+    .meter-ring-inner .ph {
+      position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+      flex-direction:column; color:var(--text-muted); font-size:11px; text-align:center;
+      padding:20px; font-family:var(--font-mono); gap:6px;
+    }
+    .meter-badge {
+      position:absolute; bottom:18px; left:50%; transform:translateX(-50%); z-index:2;
+      background:rgba(10,18,32,0.94); border:1.5px solid rgba(56,189,248,0.28);
+      border-radius:22px; padding:6px 22px; backdrop-filter:blur(14px);
+      box-shadow:0 4px 16px rgba(0,0,0,0.22); white-space:nowrap;
+      display:flex; align-items:center; gap:6px;
+    }
+    .meter-badge-val  { font-family:var(--font-mono); font-size:22px; font-weight:800; color:var(--cyan); letter-spacing:1.5px; }
+    .meter-badge-unit { font-size:11px; color:var(--text-muted); font-weight:600; }
+    /* capture time — top-left overlay */
+    .meter-cap-ts {
+      position:absolute; top:14px; left:14px; z-index:2;
+      font-family:var(--font-mono); font-size:9px; color:rgba(255,255,255,0.6);
+      background:rgba(0,0,0,0.45); padding:3px 9px; border-radius:10px;
+    }
+    /* next capture countdown — top-right */
+    .meter-cd { position:absolute; top:10px; right:12px; display:flex; flex-direction:column; align-items:center; gap:1px; z-index:2; }
+    @keyframes ring-glow { 0%,100%{box-shadow:0 6px 32px rgba(56,189,248,0.08);}50%{box-shadow:0 6px 42px rgba(56,189,248,0.24);} }
+    .meter-ring-outer.live { animation:ring-glow 3s ease-in-out infinite; }
+    @keyframes img-pop { from{opacity:0;transform:scale(.97)} to{opacity:1;transform:scale(1)} }
+    .meter-ring-inner img.new-frame { animation:img-pop .4s ease-out forwards; }
+    @media(max-width:900px){ .meter-ring-outer{width:270px;height:270px;} .meter-ring-inner{width:240px;height:240px;} }
+
+    .meter-capture-col {
+      display:flex; flex-direction:column; gap:7px; align-self:center; min-width:228px; max-width:265px;
+    }
+    .mi-row {
+      display:flex; justify-content:space-between; align-items:center;
+      padding:9px 13px; background:var(--card); border:1px solid var(--card-border); border-radius:8px;
+    }
+    .mi-label { font-size:9px; color:var(--text-muted); font-family:var(--font-mono); text-transform:uppercase; letter-spacing:.4px; }
+    .mi-val   { font-family:var(--font-mono); font-weight:700; font-size:11px; }
+    .status-dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:4px; }
+    .ocr-pill {
+      padding:7px 13px; background:var(--bg); border:1px solid var(--card-border);
+      border-radius:8px; font-size:10px; font-family:var(--font-mono); color:var(--text-muted);
+      word-break:break-all; line-height:1.5;
+    }
+    .capture-btn-main {
+      display:flex; align-items:center; justify-content:center; gap:8px;
+      padding:12px 16px; background:rgba(56,189,248,0.10);
+      border:1.5px solid rgba(56,189,248,0.32); border-radius:9px;
+      color:var(--cyan); font-size:12px; font-weight:700; font-family:var(--font-mono);
+      cursor:pointer; transition:all .18s; width:100%; letter-spacing:.03em;
+    }
+    .capture-btn-main:hover:not(:disabled) {
+      background:rgba(56,189,248,0.2); border-color:rgba(56,189,248,0.6);
+      transform:translateY(-1px); box-shadow:0 5px 18px rgba(56,189,248,0.18);
+    }
+    .capture-btn-main:active { transform:translateY(0); }
+    .capture-btn-main:disabled { opacity:.45; cursor:not-allowed; }
+    .capture-btn-main .cb-icon { font-size:17px; }
+  </style>
+
+  <div class="cam-card" style="margin-bottom:10px;padding:14px 16px;">
+    <div class="meter-hero">
+
+      <!-- CENTER: Meter ring with last ESP32 capture from DB -->
+      <div class="meter-ring-wrap">
+        <div class="meter-ring-outer live" id="submeter3dRing">
+          <div class="meter-ring-inner">
+            <img id="captureImg" alt="Meter capture" style="display:none;"/>
+            <div id="capturePlaceholder" class="ph">
+              <span style="font-size:30px;">📷</span>
+              <span>No capture yet</span>
+              <span style="font-size:10px;opacity:.5;">Click Manual Capture<br>or wait for hourly upload</span>
+            </div>
+          </div>
+          <!-- OCR reading badge -->
+          <div class="meter-badge">
+            <span class="meter-badge-val" id="meterReadingDisplay">—</span>
+            <span class="meter-badge-unit">m³</span>
+          </div>
+          <!-- Capture time top-left (LAST capture, not current clock) -->
+          <div class="meter-cap-ts" id="captureTimestampOverlay" style="display:none;font-size:9px;line-height:1.15;text-align:center;">
+            <div style="font-size:7px;color:rgba(255,255,255,.5);text-transform:uppercase;letter-spacing:.04em;">Captured</div>
+            <div id="captureTimestampOverlayVal">—</div>
+          </div>
+          <!-- (Removed live PH clock badge above the meter — header already shows current time) -->
+          <!-- Hidden so any JS that pokes #liveClockText doesn't error: -->
+          <div id="liveClockBadge" style="display:none;"><span id="liveClockText"></span></div>
+          <!-- Next capture countdown top-right -->
+          <div class="meter-cd" id="captureCountdown" style="display:none;">
+            <span style="font-size:8px;color:rgba(255,255,255,.5);font-family:var(--font-mono);text-transform:uppercase;">Next</span>
+            <span style="font-size:10px;color:var(--cyan,#38bdf8);font-family:var(--font-mono);font-weight:700;" id="countdownNum">—</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT: Status + IP + Baseline controls -->
+      <div class="meter-capture-col">
+        <div class="mi-row">
+          <span class="mi-label">ESP32 Status</span>
+          <span class="mi-val" id="deviceStatusDisplay" style="color:var(--cyan);">
+            <span class="status-dot" id="espStatusDot" style="background:#64748b;"></span>
+            <span id="espStatusText">Checking…</span>
+          </span>
+        </div>
+        <div class="mi-row">
+          <span class="mi-label">Meter Reading</span>
+          <span class="mi-val" id="aiEdgeLastValue" style="color:var(--green);font-size:14px;">—</span>
+        </div>
+        <div class="mi-row">
+          <span class="mi-label">Last Capture</span>
+          <span class="mi-val" id="captureTimestamp" style="color:var(--text-muted);font-size:9px;">—</span>
+        </div>
+        <div class="mi-row">
+          <span class="mi-label">Next Capture</span>
+          <span class="mi-val" id="nextCaptureDisplay" style="color:var(--gold);font-size:9px;">—</span>
+        </div>
+        <div class="mi-row" style="display:none;">
+          <span class="mi-label">Confidence</span>
+          <span class="mi-val" id="aiEdgeTimestamp" style="color:var(--text-muted);font-size:9px;">—</span>
+        </div>
+        <div class="mi-row">
+          <span class="mi-label">Baseline</span>
+          <span class="mi-val" id="baselineDisplay" style="color:var(--text-muted);font-size:9px;">— m³</span>
+        </div>
+        <div class="ocr-pill">
+          <span id="captureOcrBadge" style="display:none;"></span>
+          <span id="captureOcrFallback" style="opacity:.6;">OCR result will appear here</span>
+        </div>
+
+        <!-- Set IP / Set Baseline buttons removed —
+             they live in the sidebar Device Controls section to avoid duplication.
+             The modals below are preserved so the sidebar buttons still work. -->
+
+        <!-- Hidden compat -->
+        <button style="display:none;" id="manualCaptureBtn" onclick="manualCapture(this)"></button>
+      </div>
+
+      <!-- ── IP Modal ── -->
+      <div id="ipModal" style="display:none;position:fixed;inset:0;z-index:99999;
+           background:rgba(0,0,0,0.8);align-items:center;justify-content:center;">
+        <div style="background:var(--card,#111827);border:1px solid rgba(56,189,248,0.3);
+                    border-radius:14px;padding:24px;max-width:380px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,0.5);">
+          <div style="font-size:14px;font-weight:800;color:var(--cyan,#38bdf8);margin-bottom:6px;">📡 Set ESP32 IP Address</div>
+          <div style="font-size:11px;color:var(--text-muted);margin-bottom:16px;line-height:1.6;">
+            Enter the local IP of your ESP32 for Submeter 1.<br>
+            Check your router or Serial Monitor for the IP (e.g. 192.168.1.18).
+          </div>
+          <label style="font-size:10px;color:var(--text-muted);font-family:var(--font-mono);text-transform:uppercase;margin-bottom:4px;display:block;">Submeter 1 IP</label>
+          <input id="ipInputA" type="text" placeholder="e.g. 192.168.1.18"
+            style="width:100%;padding:10px;background:var(--bg);color:var(--text);
+                   border:1px solid rgba(56,189,248,0.4);border-radius:8px;font-size:13px;
+                   font-family:var(--font-mono);box-sizing:border-box;margin-bottom:12px;">
+          <input id="ipInputB" type="hidden" value="">
+          <div style="display:flex;gap:8px;">
+            <button onclick="saveIpSettings()"
+              style="flex:1;padding:10px;background:rgba(56,189,248,0.15);color:var(--cyan,#38bdf8);
+                     border:1px solid rgba(56,189,248,0.4);border-radius:8px;font-weight:700;cursor:pointer;">
+              ✓ Save IP
+            </button>
+            <button onclick="document.getElementById('ipModal').style.display='none'"
+              style="padding:10px 16px;background:rgba(100,116,139,0.1);color:var(--text-muted);
+                     border:1px solid rgba(100,116,139,0.2);border-radius:8px;cursor:pointer;">
+              Cancel
+            </button>
+          </div>
+          <div id="ipMsg" style="margin-top:10px;font-size:11px;text-align:center;"></div>
+        </div>
+      </div>
+
+      <!-- ── Baseline Modal ── -->
+      <div id="baselineModal" style="display:none;position:fixed;inset:0;z-index:99999;
+           background:rgba(0,0,0,0.8);align-items:center;justify-content:center;">
+        <div style="background:var(--card,#111827);border:1px solid rgba(251,191,36,0.3);
+                    border-radius:14px;padding:24px;max-width:380px;width:90%;box-shadow:0 20px 60px rgba(0,0,0,0.5);">
+          <div style="font-size:14px;font-weight:800;color:var(--gold,#fbbf24);margin-bottom:6px;">⚙️ Set Baseline Reading</div>
+          <div style="font-size:11px;color:var(--text-muted);margin-bottom:16px;line-height:1.6;">
+            Enter the meter reading to use as the starting point.<br>
+            Consumption will be calculated from this value onwards.<br>
+            <span style="color:var(--gold);">Example: enter 1.6960 to start from the 8:00 AM reading.</span>
+          </div>
+          <label style="font-size:10px;color:var(--text-muted);font-family:var(--font-mono);text-transform:uppercase;margin-bottom:4px;display:block;">Submeter</label>
+          <select id="baselineSubmeter"
+            style="width:100%;padding:10px;background:var(--bg);color:var(--text);
+                   border:1px solid rgba(251,191,36,0.4);border-radius:8px;font-size:13px;
+                   font-family:var(--font-mono);box-sizing:border-box;margin-bottom:10px;">
+            <option value="1">Submeter 1</option>
+          </select>
+          <label style="font-size:10px;color:var(--text-muted);font-family:var(--font-mono);text-transform:uppercase;margin-bottom:4px;display:block;">Baseline Value (m³)</label>
+          <input id="baselineInput" type="number" step="0.0001" placeholder="e.g. 1.6960"
+            style="width:100%;padding:10px;background:var(--bg);color:var(--text);
+                   border:1px solid rgba(251,191,36,0.4);border-radius:8px;font-size:14px;
+                   font-family:var(--font-mono);box-sizing:border-box;margin-bottom:12px;">
+          <div style="display:flex;gap:8px;">
+            <button onclick="saveBaseline()"
+              style="flex:1;padding:10px;background:rgba(251,191,36,0.15);color:var(--gold,#fbbf24);
+                     border:1px solid rgba(251,191,36,0.4);border-radius:8px;font-weight:700;cursor:pointer;">
+              ✓ Save Baseline
+            </button>
+            <button onclick="document.getElementById('baselineModal').style.display='none'"
+              style="padding:10px 16px;background:rgba(100,116,139,0.1);color:var(--text-muted);
+                     border:1px solid rgba(100,116,139,0.2);border-radius:8px;cursor:pointer;">
+              Cancel
+            </button>
+          </div>
+          <div id="baselineMsg" style="margin-top:10px;font-size:11px;text-align:center;"></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Hidden compat elements -->
+  <div style="display:none;"><span id="aiEdgeRate">—</span><span id="aiEdgeFlowStatus">—</span><span id="aiEdgeError">—</span></div>
+  <div id="adminEdgeControls" style="display:none !important;"><div id="aiEdgeStatusCard"></div></div>
+  <div style="display:none;" id="cameraWrapperA"><img id="esp32StreamA" crossorigin="anonymous"/><p id="camOfflineMsgA"></p></div>
+  <div style="display:none;" id="cameraWrapperB"><img id="esp32StreamB" crossorigin="anonymous"/><p id="camOfflineMsgB"></p></div>
+  <div style="display:none;" id="ocrValueDisplayA"></div><div style="display:none;" id="ocrValueDisplayB"></div>
+  <span style="display:none;" id="camStatusA"></span><span style="display:none;" id="camStatusB"></span>
+  <button style="display:none;" id="camConnectBtnA"></button><button style="display:none;" id="camStopBtnA"></button>
+  <button style="display:none;" id="camConnectBtnB"></button><button style="display:none;" id="camStopBtnB"></button>
+  <div style="display:none;" id="camActiveLabel"></div>
+
+  <div class="section-header"><div class="section-title">Live Consumption</div></div>
+
+  <!-- Latest reading status row (shows after first live reading lands) -->
+  <div id="latestReadingRow"
+       style="display:none;align-items:center;gap:14px;padding:10px 14px;margin-bottom:10px;
+              background:linear-gradient(90deg,rgba(56,189,248,0.10) 0%,rgba(56,189,248,0.02) 100%);
+              border:1px solid rgba(56,189,248,0.28);border-radius:10px;
+              font-family:var(--font-mono,monospace);">
+    <div style="font-size:11px;color:var(--cyan,#38bdf8);font-weight:800;letter-spacing:.05em;flex-shrink:0;">
+      🛰️ LATEST READING
+    </div>
+    <div style="font-size:14px;font-weight:700;color:var(--text,#e2e8f0);" id="latestReadingVal">— m³</div>
+    <div style="font-size:12px;color:#86efac;" id="latestReadingDelta">+0.000 m³</div>
+    <div style="margin-left:auto;font-size:11px;color:var(--text-muted,#64748b);" id="latestReadingTime">—</div>
+  </div>
+
+  <!-- Average / abnormal KPI strip -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
+    <div style="padding:10px 14px;border:1px solid rgba(251,191,36,0.30);border-radius:10px;
+                background:linear-gradient(135deg,rgba(251,191,36,0.08) 0%,rgba(251,191,36,0.02) 100%);
+                font-family:var(--font-mono,monospace);">
+      <div style="font-size:10px;color:#fbbf24;font-weight:800;letter-spacing:.05em;">📊 AVERAGE DAILY USE</div>
+      <div style="font-size:18px;font-weight:800;color:var(--text,#e2e8f0);margin-top:2px;" id="avgDailyConsumption">— m³</div>
+    </div>
+    <div style="padding:10px 14px;border:1px solid rgba(248,113,113,0.30);border-radius:10px;
+                background:linear-gradient(135deg,rgba(248,113,113,0.08) 0%,rgba(248,113,113,0.02) 100%);
+                font-family:var(--font-mono,monospace);">
+      <div style="font-size:10px;color:#f87171;font-weight:800;letter-spacing:.05em;">⚠ ABOVE AVERAGE USE</div>
+      <div style="font-size:18px;font-weight:800;color:var(--text,#e2e8f0);margin-top:2px;" id="abnormalDaysCount">0 / 0 days</div>
+    </div>
+  </div>
+
+  <div style="margin-bottom:10px;">
+    <div class="chart-card">
+      <div class="chart-card-head">
+        <div class="chart-card-title">📈 Consumption (m³)</div>
+        <div class="chart-card-badge">Real-time</div>
+      </div>
+      <!-- Month navigation toolbar — lets user view a specific month (e.g.
+           April 2026) without being limited to the most recent 20-30 bars.
+           Click ◄/► to step backward/forward, the month label to pop a
+           dropdown of all available months, or "All time" to show the full
+           history.  When viewing "All time", the chart shows the last 60
+           days by default to keep bars readable. -->
+      <div class="chart-nav-bar" style="display:flex;align-items:center;gap:6px;
+                  margin:0 0 10px 4px;flex-wrap:wrap;font-family:var(--font-mono,monospace);font-size:11px;">
+        <button id="chartPrevMonthBtn" onclick="chartShiftMonth(-1)" title="Previous month"
+                style="background:rgba(15,23,42,.6);border:1px solid rgba(56,189,248,.35);
+                       color:var(--cyan,#38bdf8);padding:4px 10px;border-radius:6px;
+                       cursor:pointer;font-family:inherit;font-size:12px;font-weight:700;">◄</button>
+        <button id="chartMonthLabelBtn" onclick="chartToggleMonthMenu()" title="Pick a month"
+                style="background:rgba(15,23,42,.6);border:1px solid rgba(56,189,248,.35);
+                       color:var(--text,#e2e8f0);padding:4px 14px;border-radius:6px;
+                       cursor:pointer;font-family:inherit;font-size:11px;font-weight:700;
+                       min-width:130px;letter-spacing:.04em;">All time</button>
+        <button id="chartNextMonthBtn" onclick="chartShiftMonth(1)" title="Next month"
+                style="background:rgba(15,23,42,.6);border:1px solid rgba(56,189,248,.35);
+                       color:var(--cyan,#38bdf8);padding:4px 10px;border-radius:6px;
+                       cursor:pointer;font-family:inherit;font-size:12px;font-weight:700;">►</button>
+        <button id="chartAllTimeBtn" onclick="chartShowAllTime()" title="Show full history"
+                style="background:rgba(15,23,42,.6);border:1px solid rgba(56,189,248,.20);
+                       color:var(--text-muted,#64748b);padding:4px 10px;border-radius:6px;
+                       cursor:pointer;font-family:inherit;font-size:11px;margin-left:4px;">All time</button>
+        <span id="chartMonthMenu"
+              style="display:none;position:absolute;background:rgba(15,23,42,.97);
+                     border:1px solid rgba(56,189,248,.35);border-radius:8px;
+                     padding:6px;margin-top:34px;z-index:50;
+                     max-height:240px;overflow-y:auto;min-width:140px;"></span>
+      </div>
+      <!-- Color legend -->
+      <div style="display:flex;gap:14px;font-family:var(--font-mono,monospace);font-size:11px;
+                  color:var(--text-muted,#64748b);margin:4px 0 10px 4px;flex-wrap:wrap;">
+        <span style="display:inline-flex;align-items:center;gap:6px;">
+          <span style="width:14px;height:10px;background:rgba(56,189,248,0.55);border:2px solid #38BDF8;border-radius:3px;display:inline-block;"></span>
+          Normal
+        </span>
+        <span style="display:inline-flex;align-items:center;gap:6px;">
+          <span style="width:14px;height:10px;background:rgba(248,113,113,0.65);border:2px solid #F87171;border-radius:3px;display:inline-block;"></span>
+          Above average
+        </span>
+        <span style="display:inline-flex;align-items:center;gap:6px;">
+          <span style="width:18px;height:2px;background:#FBBF24;display:inline-block;"></span>
+          Average line
+        </span>
+      </div>
+      <canvas id="consumptionChart" height="100"></canvas>
+    </div>
+  </div>
+  <div style="display:none;"><canvas id="leakChart"></canvas></div>
+</section>
